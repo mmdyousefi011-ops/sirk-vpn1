@@ -1,0 +1,58 @@
+name: Build SIRK VPN
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: 29.0.14206865
+    steps:
+      # Base: v2rayNG (GPL-3.0) by 2dust and contributors
+      - uses: actions/checkout@v4
+        with:
+          repository: 2dust/v2rayNG
+          submodules: recursive
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install NDK
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Rename to SIRK VPN
+        run: |
+          find V2rayNG/app/src -path '*res/values*' -name '*.xml' -exec \
+            sed -i -E 's|(<string name="app_name"[^>]*>)[^<]*(</string>)|\1SIRK VPN\2|' {} +
+          sed -i 's|applicationId = "com.v2ray.ang"|applicationId = "com.sirk.vpn"|' V2rayNG/app/build.gradle.kts
+          grep -rq '>SIRK VPN<' V2rayNG/app/src
+          grep -q 'com.sirk.vpn' V2rayNG/app/build.gradle.kts
+
+      - name: Build native tunnel and fetch Xray core
+        run: |
+          bash compile-hevtun.sh
+          mkdir -p V2rayNG/app/libs
+          cp -r libs/* V2rayNG/app/libs/
+          TAG=$(git -C AndroidLibXrayLite describe --tags --abbrev=0)
+          curl -fL -o V2rayNG/app/libs/libv2ray.aar \
+            "https://github.com/2dust/AndroidLibXrayLite/releases/download/$TAG/libv2ray.aar"
+
+      - name: Build APK
+        working-directory: V2rayNG
+        run: |
+          chmod +x gradlew
+          ./gradlew assemblePlaystoreDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SIRK-VPN-apk
+          path: V2rayNG/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
